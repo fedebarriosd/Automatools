@@ -28,6 +28,10 @@ static int   n_symbols = 0;
 // delta[i_state][i_symbol] = i_state_dest (>=0)  ; -1 si no definido
 static int delta[MAX_STATES][MAX_SYMBOLS];
 
+// ---- SINK implícito ----
+static int  sink_idx = -1;
+static const char *SINK_NAME = "sink";
+
 static void die(const char *msg){
     fprintf(stderr, "ERROR: %s\n", msg);
     exit(1);
@@ -35,29 +39,25 @@ static void die(const char *msg){
 
 static void print_help(const char *prog){
     fprintf(stdout,
-        "dfa2dot — Genera un .dot (y .png si hay Graphviz) a partir de un DFA en CSV\n\n"
-        "USO:\n"
-        "  %s <dfa.csv> [salida]\n"
-        "  %s --help | -h\n\n"
-        "EJEMPLOS:\n"
-        "  %s mi_dfa.csv            # genera dfa.dot y (si hay dot) dfa.png\n"
-        "  %s mi_dfa.csv grafo01    # genera grafo01.dot y grafo01.png\n\n"
-        "FORMATO DEL CSV:\n"
-        "  #states                  (la primera línea tras la etiqueta se ignora como header)\n"
-        "  state,isStart,isFinal\n"
-        "  q0,yes,no\n"
-        "  q1,no,yes\n"
-        "  \n"
-        "  #transitions             (la primera línea tras la etiqueta se ignora como header)\n"
-        "  from,symbol,to\n"
-        "  q0,a,q1\n"
-        "  q1,b,q0\n\n"
-        "NOTAS:\n"
-        "  • Valores verdaderos aceptados (case-insensitive): true, 1, yes, y\n"
-        "  • Debe haber exactamente un estado inicial\n"
-        "  • El AFD debe ser total; si faltan transiciones, se avisa por stderr\n"
-        "  • Requiere Graphviz (comando 'dot') para generar el PNG\n",
-        prog, prog, prog, prog
+            "dfa2dot — Genera un .dot (y .png si hay Graphviz) a partir de un DFA en CSV\n\n"
+            "USO:\n"
+            "  %s <dfa.csv> [salida]\n"
+            "  %s --help | -h\n\n"
+            "CSV (mínimo):\n"
+            "  #states                (la 1ra línea luego es header y se ignora)\n"
+            "  state,isStart,isFinal\n"
+            "  q0,yes,no\n"
+            "  q1,no,yes\n"
+            "  \n"
+            "  #transitions           (la 1ra línea luego es header y se ignora)\n"
+            "  from,symbol,to\n"
+            "  q0,a,q1\n"
+            "  q1,b,q0\n\n"
+            "SINK implícito:\n"
+            "  Podés mandar una transición al “vacío” dejando el 'to' vacío o usando tokens\n"
+            "  como: ∅, -, _, sink, dead, null, phi. El programa crea un estado 'sink'\n"
+            "  con auto-loop para todo el alfabeto y completa δ faltantes hacia sink.\n",
+            prog, prog
     );
 }
 
@@ -65,18 +65,15 @@ static char *ltrim(char *s){
     while (*s && isspace((unsigned char)*s)) s++;
     return s;
 }
-
 static void rtrim_inplace(char *s){
     int n = (int)strlen(s);
     while (n>0 && isspace((unsigned char)s[n-1])) s[--n] = '\0';
 }
-
 static void trim_inplace(char *s){
     char *p = ltrim(s);
     if (p != s) memmove(s, p, strlen(p)+1);
     rtrim_inplace(s);
 }
-
 static bool ieq(const char *a, const char *b){
     while (*a && *b){
         if (tolower((unsigned char)*a) != tolower((unsigned char)*b)) return false;
@@ -89,7 +86,6 @@ static int find_state(const char *name){
     for (int i=0;i<n_states;i++) if (strcmp(states[i].name, name)==0) return i;
     return -1;
 }
-
 static int add_state(const char *name){
     int i = find_state(name);
     if (i>=0) return i;
@@ -97,7 +93,6 @@ static int add_state(const char *name){
     strncpy(states[n_states].name, name, MAX_NAME-1);
     states[n_states].name[MAX_NAME-1] = '\0';
     states[n_states].is_final = false;
-    // inicializar delta en -1
     for (int s=0;s<MAX_SYMBOLS;s++) delta[n_states][s] = -1;
     return n_states++;
 }
@@ -106,15 +101,15 @@ static int find_symbol(const char *sym){
     for (int i=0;i<n_symbols;i++) if (strcmp(symbols[i], sym)==0) return i;
     return -1;
 }
-
 static int add_symbol(const char *sym){
     int i = find_symbol(sym);
     if (i>=0) return i;
     if (n_symbols>=MAX_SYMBOLS) die("Demasiados símbolos.");
     strncpy(symbols[n_symbols], sym, MAX_NAME-1);
     symbols[n_symbols][MAX_NAME-1] = '\0';
-    // inicializar delta para este símbolo
     for (int q=0;q<MAX_STATES;q++) delta[q][n_symbols] = -1;
+    // si ya existe sink, auto-loop al nuevo símbolo
+    if (sink_idx!=-1) delta[sink_idx][n_symbols] = sink_idx;
     return n_symbols++;
 }
 
@@ -122,9 +117,22 @@ static bool parse_bool(const char *t){
     return ieq(t,"true") || ieq(t,"1") || ieq(t,"yes") || ieq(t,"y");
 }
 
+static bool is_sink_token(const char *t){
+    char tmp[MAX_NAME];
+    strncpy(tmp, t ? t : "", MAX_NAME-1); tmp[MAX_NAME-1] = '\0';
+    trim_inplace(tmp);
+    return tmp[0]=='\0' || ieq(tmp,"sink") || ieq(tmp,"dead") || ieq(tmp,"null")
+    || ieq(tmp,"phi") || strcmp(tmp,"∅")==0 || strcmp(tmp,"-")==0 || strcmp(tmp,"_")==0;
+}
+
+static void ensure_sink(void){
+    if (sink_idx!=-1) return;
+    sink_idx = add_state(SINK_NAME);
+    // loops para símbolos existentes
+    for (int s=0; s<n_symbols; s++) delta[sink_idx][s] = sink_idx;
+}
+
 static void csv_split5(char *line, char *t0, char *t1, char *t2, char *t3, char *t4){
-    // Divide la línea en 5 tokens por comas (sin comillas escapadas)
-    // y trimea espacios.
     char *p = line;
     char *tok;
     int k = 0;
@@ -139,7 +147,6 @@ static void csv_split5(char *line, char *t0, char *t1, char *t2, char *t3, char 
         }
         k++;
     }
-    // Completar vacíos si faltaron
     for (;k<5;k++){
         switch (k){
             case 0: t0[0]='\0'; break;
@@ -160,7 +167,6 @@ static void write_dot(const char *basename){
     fprintf(f, "digraph %s {\n", basename);
     fprintf(f, "  rankdir=LR;\n  node [shape=circle];\n");
 
-    // finales
     bool anyF = false;
     for (int i=0;i<n_states;i++) if(states[i].is_final){ anyF = true; break; }
     if (anyF){
@@ -170,15 +176,12 @@ static void write_dot(const char *basename){
         fprintf(f, ";\n  node [shape=circle];\n");
     }
 
-    // inicio
     if (start_idx<0) die("Falta estado inicial.");
     fprintf(f, "  __start [shape=point];\n");
     fprintf(f, "  __start -> \"%s\";\n", states[start_idx].name);
 
-    // agrupar etiquetas iguales por (from,to)
     for (int i=0;i<n_states;i++){
         for (int j=0;j<n_states;j++){
-            // construir etiqueta con símbolos que van de i a j
             char label[4096]; label[0]='\0';
             for (int s=0;s<n_symbols;s++){
                 if (delta[i][s]==j){
@@ -210,7 +213,6 @@ static void try_graphviz(const char *basename){
 }
 
 int main(int argc, char **argv){
-    // Soporte --help / -h en cualquier posición
     for (int i=1; i<argc; i++){
         if (strcmp(argv[i], "--help")==0 || strcmp(argv[i], "-h")==0){
             print_help(argv[0]);
@@ -227,7 +229,6 @@ int main(int argc, char **argv){
     const char *csv = argv[1];
     const char *basename = (argc>=3 ? argv[2] : "dfa");
 
-    // init delta
     for (int i=0;i<MAX_STATES;i++)
         for (int j=0;j<MAX_SYMBOLS;j++)
             delta[i][j] = -1;
@@ -247,8 +248,8 @@ int main(int argc, char **argv){
             else if (ieq(line,"#transitions")) { sec=IN_TRANS; header_skipped=false; }
             continue;
         }
-        if (sec==NONE) continue; // ignorar basura previa
-        if (!header_skipped){ header_skipped=true; continue; } // saltear encabezado
+        if (sec==NONE) continue;
+        if (!header_skipped){ header_skipped=true; continue; }
 
         if (sec==IN_STATES){
             // state,isStart,isFinal
@@ -271,7 +272,15 @@ int main(int argc, char **argv){
             if(t0[0]=='\0') continue;
             int q_from = add_state(t0);
             int sym = add_symbol(t1);
-            int q_to  = add_state(t2);
+            int q_to  = -1;
+
+            if (is_sink_token(t2)){
+                ensure_sink();
+                q_to = sink_idx;
+            } else {
+                q_to = add_state(t2);
+            }
+
             if (delta[q_from][sym]!=-1){
                 fprintf(stderr, "AVISO: sobreescribiendo δ(%s,%s).\n", t0,t1);
             }
@@ -284,14 +293,17 @@ int main(int argc, char **argv){
     if (n_states==0) die("No hay estados.");
     if (n_symbols==0) die("No hay símbolos (transitions vacías).");
 
-    // avisos por δ incompleta (AFD debe ser total)
-    for (int q=0;q<n_states;q++){
-        for (int s=0;s<n_symbols;s++){
-            if (delta[q][s]==-1){
-                fprintf(stderr, "AVISO: δ incompleta en (%s,%s).\n",
-                        states[q].name, symbols[s]);
-            }
-        }
+    // Completar δ: si existe sink, mandamos todo lo faltante a sink (sin avisar).
+    // Si no hay sink, avisamos δ incompleta como antes.
+    if (sink_idx!=-1){
+        for (int q=0;q<n_states;q++)
+            for (int s=0;s<n_symbols;s++)
+                if (delta[q][s]==-1) delta[q][s] = sink_idx;
+    } else {
+        for (int q=0;q<n_states;q++)
+            for (int s=0;s<n_symbols;s++)
+                if (delta[q][s]==-1)
+                    fprintf(stderr, "AVISO: δ incompleta en (%s,%s).\n", states[q].name, symbols[s]);
     }
 
     write_dot(basename);
