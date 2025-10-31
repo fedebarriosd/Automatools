@@ -1,7 +1,8 @@
 # Herramientas para Autómatas
-Bienvenido al ranchito de utilidades ANFD/AFD. Este README es el mapa de terreno, lo detalles finos (formatos exactos, flags, ejemplos largos) ya están en los README particulares de cada herramienta; acá te cuento qué es cada cosa, cuándo usarla y cómo encajan entre sí.
+Bienvenido al ranchito de utilidades AFND/AFD. Este README es el mapa de terreno, lo detalles finos (formatos exactos, ejemplos largos) ya están en los README particulares de cada herramienta; acá te cuento qué es cada cosa, cuándo usarla y cómo encajan entre sí.
 
 Qué hay en este directorio:
+
 -   `nfa2dfa.c` → **AFND (CSV) ➜ AFD (CSV + DOT/SVG)**  
     Usa construcción por subconjuntos. Ideal para pasar de especificaciones no deterministas a deterministas y de ahí a diagrama.
     
@@ -11,7 +12,7 @@ Qué hay en este directorio:
 -   `dfa2dot.c` → **AFD (CSV seccionado) ➜ DOT/PNG**  
     Dibuja AFDs totales, agrupa etiquetas repetidas y te avisa si redefinís transiciones.
   
-  ## Cuándo usar cada herramienta
+##   Cuándo usar cada herramienta
 
 - **Estoy diseñando un AFND y quiero su AFD equivalente**  
     → `nfa2dfa` (saca `dfa.csv` y, si querés, `dfa.dot`/`dfa.svg`).
@@ -26,10 +27,7 @@ Qué hay en este directorio:
 
 1.  AFND ➜ AFD ➜ Diagrama
 ```bash
-# 1) construir el AFD desde un AFND en CSV tabular
-./nfa2dfa nfa.csv --start q0 --final 'q|s' -o dfa.csv --dot dfa.dot --svg dfa.svg
-# 2) (opcional) si preferís tu AFD en formato seccionado, convertí/armá y dibujá con dfa2dot
-./dfa2dot dfa_seccionado.csv dfa_seccionado
+./nfa2dfa mi_afnd.csv dfa_salida    # genera dfa_salida.csv/.dot/.svg
 ```
 2. Dibujar un AFND o AFD seccionado
 ```bash
@@ -38,23 +36,18 @@ Qué hay en este directorio:
 ```
 
 ## Formatos de entrada (resumen mental)
-
--   `nfa2dfa`: CSV tabular con encabezado `state,<símbolos>[,epsilon]` y una fila por estado.  
-    En celdas, múltiples destinos con `|`, `;` o espacio. `-`/vacío = sin transición.
-    
--   `nfa2dot` / `dfa2dot`: CSV seccionado con:
 ```bash
 #states
 state,isStart,isFinal
-<datos>
+...
+
 #transitions
 from,symbol,to
-<datos>
+...
 ```
-`nfa2dot` además acepta `eps` como ε.
-
-Elegí el formato que te quede más práctico según la etapa. Si estás cursando y el profe usa tablas, `nfa2dfa` es tu amigo; para informes/diagramas finales, los `.dot` te dibujan los diagramas.
-
+- En `nfa2dfa` y `nfa2dot`, el `symbol` puede ser `epsilon/eps/e/ε/λ`.
+- El campo `to` acepta múltiples destino en una sola celda (q|s, 'q|s', q s, q;s).
+- En `#states` debe haber solo un estado inicial.
 ## Requisitos y build (síntesis)
 - C estándar y un compilador (yo personalmente uso [gcc](https://gcc.gnu.org/)).
 - [Graphviz](https://graphviz.org/) (comando `dot`) para renderizar PNG/SVG desde DOT.
@@ -66,8 +59,8 @@ gcc -O2 dfa2dot.c -o dfa2dot
 ```
 ---
 ### Consejos rápidos
--   Estados finales múltiples en `nfa2dfa`: acordate de las comillas (`--final 'q|s'`).
-    
--   Epsilon: en `nfa2dfa`, la columna es opcional y podés llamarla `epsilon/eps/e/ε/λ`.
-    
--   Errores típicos: CSV con BOM/CRLF o líneas vacías; estas herramientas ya son tolerantes, pero si algo suena raro, revisá el archivo con `hexdump -C` o `dos2unix`.
+Si el shell te interpreta algo raro, citá nombres con espacios o |.
+
+Si ves cosas extrañas, revisá el CSV por BOM/CRLF (hexdump -C, dos2unix).
+
+Para informes, suele convenir SVG (escala perfecto).
