@@ -1,6 +1,6 @@
-// Lee un AFND desde CSV (#states / #transitions) y genera .dot (+.png si hay Graphviz).
-// - En #transitions, "to" puede tener varios destinos separados por '|'
-// - El símbolo puede ser "eps" (ε-transición)
+// Reads an NFA from CSV (#states / #transitions) and generates .dot (+.png if Graphviz is available).
+// - In #transitions, "to" can have multiple destinations separated by '|'
+// - The symbol can be "eps" (ε-transition)
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,14 +22,14 @@ static State states[MAX_STATES];
 static int   n_states = 0;
 static int   start_idx = -1;
 
-// Alfabeto (EXCLUYE "eps")
+// Alphabet (EXCLUDES "eps")
 static char  symbols[MAX_SYMBOLS][MAX_NAME];
 static int   n_symbols = 0;
 
-// AFND: deltaN[q][s][p] = 1 si hay transición con símbolo s de q a p
+// NFA: deltaN[q][s][p] = 1 if there is a transition on symbol s from q to p
 static unsigned char deltaN[MAX_STATES][MAX_SYMBOLS][MAX_STATES];
 
-// ε-transiciones: epsN[q][p] = 1 si hay ε de q a p
+// ε-transitions: epsN[q][p] = 1 if there is an ε from q to p
 static unsigned char epsN[MAX_STATES][MAX_STATES];
 
 static void die(const char *msg){
@@ -39,19 +39,19 @@ static void die(const char *msg){
 
 static void print_help(const char *prog){
     fprintf(stdout,
-        "nfa2dot — Lee un AFND desde CSV y genera DOT (+PNG si hay Graphviz)\n"
+        "nfa2dot — Reads an NFA from CSV and generates DOT (+PNG if Graphviz is available)\n"
         "\n"
-        "USO:\n"
-        "  %s <nfa.csv> [salida]\n"
+        "USAGE:\n"
+        "  %s <nfa.csv> [output]\n"
         "\n"
-        "ARGUMENTOS:\n"
-        "  nfa.csv   Archivo CSV con secciones #states y #transitions\n"
-        "  salida    Nombre base de salida (por defecto: nfa)\n"
+        "ARGUMENTS:\n"
+        "  nfa.csv   CSV file with #states and #transitions sections\n"
+        "  output    Base output name (default: nfa)\n"
         "\n"
-        "EJEMPLO:\n"
-        "  %s nfa.csv ej1\n"
+        "EXAMPLE:\n"
+        "  %s nfa.csv ex1\n"
         "\n"
-        "FORMATO CSV:\n"
+        "CSV FORMAT:\n"
         "  #states\n"
         "  state,isStart,isFinal\n"
         "  q0,1,0\n"
@@ -62,10 +62,10 @@ static void print_help(const char *prog){
         "  q0,1,q1|q2\n"
         "  q1,eps,q0\n"
         "\n"
-        "NOTAS:\n"
-        "  - 'eps' representa transiciones ε y NO entra al alfabeto.\n"
-        "  - En 'to' podés listar múltiples destinos separados por '|'.\n"
-        "  - Siempre se genera <salida>.dot. Para PNG se requiere Graphviz (dot).\n",
+        "NOTES:\n"
+        "  - 'eps' represents ε-transitions and is NOT added to the alphabet.\n"
+        "  - In 'to' you can list multiple destinations separated by '|'.\n"
+        "  - Always generates <output>.dot. PNG requires Graphviz (dot).\n",
         prog, prog
     );
 }
@@ -98,7 +98,7 @@ static int find_state(const char *name){
 static int add_state(const char *name){
     int i = find_state(name);
     if (i>=0) return i;
-    if (n_states>=MAX_STATES) die("Demasiados estados.");
+    if (n_states>=MAX_STATES) die("Too many states.");
     strncpy(states[n_states].name, name, MAX_NAME-1);
     states[n_states].name[MAX_NAME-1] = '\0';
     states[n_states].is_final = false;
@@ -110,10 +110,10 @@ static int find_symbol(const char *sym){
     return -1;
 }
 static int add_symbol(const char *sym){
-    if (ieq(sym,"eps")) return -2; // no agregar al alfabeto
+    if (ieq(sym,"eps")) return -2; // do not add to alphabet
     int i = find_symbol(sym);
     if (i>=0) return i;
-    if (n_symbols>=MAX_SYMBOLS) die("Demasiados símbolos.");
+    if (n_symbols>=MAX_SYMBOLS) die("Too many symbols.");
     strncpy(symbols[n_symbols], sym, MAX_NAME-1);
     symbols[n_symbols][MAX_NAME-1] = '\0';
     return n_symbols++;
@@ -123,7 +123,7 @@ static bool parse_bool(const char *t){
     return ieq(t,"true") || ieq(t,"1") || ieq(t,"yes") || ieq(t,"y");
 }
 
-// split rápido por comas (sin comillas)
+// quick comma split (no quote handling)
 static void csv_split5(char *line, char *t0, char *t1, char *t2, char *t3, char *t4){
     char *p = line, *tok; int k = 0;
     while ((tok = strsep(&p, ",")) != NULL && k<5){
@@ -149,7 +149,7 @@ static void csv_split5(char *line, char *t0, char *t1, char *t2, char *t3, char 
 }
 
 static void add_edge_multi_to(int q_from, const char *symTok, const char *toField){
-    // toField puede ser "q1|q2|q3"
+    // toField can be "q1|q2|q3"
     char buf[MAX_LINE];
     strncpy(buf, toField, sizeof(buf)-1);
     buf[sizeof(buf)-1] = '\0';
@@ -164,7 +164,7 @@ static void add_edge_multi_to(int q_from, const char *symTok, const char *toFiel
         }
     } else {
         int s = add_symbol(symTok);
-        if (s < 0) return; // por si "eps" se coló
+        if (s < 0) return;
         while ((tok = strsep(&p, "|")) != NULL){
             trim_inplace(tok);
             if(!tok[0]) continue;
@@ -178,12 +178,12 @@ static void write_dot(const char *basename){
     char path[1024];
     snprintf(path, sizeof(path), "%s.dot", basename);
     FILE *f = fopen(path, "w");
-    if(!f) die("No pude abrir el .dot para escribir.");
+    if(!f) die("Could not open .dot file for writing.");
 
     fprintf(f, "digraph %s {\n", basename);
     fprintf(f, "  rankdir=LR;\n  node [shape=circle];\n");
 
-    // finales
+    // final states
     bool anyF = false;
     for (int i=0;i<n_states;i++) if(states[i].is_final){ anyF = true; break; }
     if (anyF){
@@ -193,16 +193,16 @@ static void write_dot(const char *basename){
         fprintf(f, ";\n  node [shape=circle];\n");
     }
 
-    // inicio
-    if (start_idx<0) die("Falta estado inicial.");
+    // initial state
+    if (start_idx<0) die("Missing initial state.");
     fprintf(f, "  __start [shape=point];\n");
     fprintf(f, "  __start -> \"%s\";\n", states[start_idx].name);
 
-    // Para cada par (i,j), juntar etiquetas: símbolos y/o eps si aplica
+    // For each pair (i,j), collect labels: symbols and/or eps if applicable
     for (int i=0;i<n_states;i++){
         for (int j=0;j<n_states;j++){
             char label[4096]; label[0]='\0';
-            // símbolos
+            // symbols
             for (int s=0;s<n_symbols;s++){
                 if (deltaN[i][s][j]){
                     if (label[0]) strncat(label, ",", sizeof(label)-strlen(label)-1);
@@ -223,7 +223,7 @@ static void write_dot(const char *basename){
 
     fprintf(f, "}\n");
     fclose(f);
-    fprintf(stderr, "Generado %s\n", path);
+    fprintf(stderr, "Generated %s\n", path);
 }
 
 static void try_graphviz(const char *basename){
@@ -231,14 +231,14 @@ static void try_graphviz(const char *basename){
     snprintf(cmd, sizeof(cmd), "dot -Tpng %s.dot -o %s.png", basename, basename);
     int r = system(cmd);
     if (r==0){
-        fprintf(stderr, "Generado %s.png\n", basename);
+        fprintf(stderr, "Generated %s.png\n", basename);
     } else {
-        fprintf(stderr, "No ejecuté Graphviz (dot). ¿Está instalado? Quedó el .dot.\n");
+        fprintf(stderr, "Graphviz (dot) not found or failed. The .dot file was kept.\n");
     }
 }
 
 int main(int argc, char **argv){
-    // Soporte --help / -h en cualquier posición
+    // Support --help / -h anywhere in the argument list
     for (int i=1; i<argc; ++i){
         if (strcmp(argv[i], "--help")==0 || strcmp(argv[i], "-h")==0){
             print_help(argv[0]);
@@ -247,8 +247,8 @@ int main(int argc, char **argv){
     }
 
     if (argc < 2){
-        fprintf(stderr, "Uso: %s <nfa.csv> [salida]\n", argv[0]);
-        fprintf(stderr, "Probar: '%s --help' para más información.\n", argv[0]);
+        fprintf(stderr, "Usage: %s <nfa.csv> [output]\n", argv[0]);
+        fprintf(stderr, "Try '%s --help' for more information.\n", argv[0]);
         return 1;
     }
 
@@ -259,7 +259,7 @@ int main(int argc, char **argv){
     memset(epsN,   0, sizeof(epsN));
 
     FILE *fp = fopen(csv, "r");
-    if(!fp) die("No pude abrir el CSV.");
+    if(!fp) die("Could not open CSV file.");
 
     enum { NONE, IN_STATES, IN_TRANS } sec = NONE;
     char line[MAX_LINE];
@@ -274,7 +274,7 @@ int main(int argc, char **argv){
             continue;
         }
         if (sec==NONE) continue;
-        if (!header_skipped){ header_skipped=true; continue; } // saltear encabezado
+        if (!header_skipped){ header_skipped=true; continue; } // skip header row
 
         if (sec==IN_STATES){
             // state,isStart,isFinal
@@ -283,29 +283,28 @@ int main(int argc, char **argv){
             if(!t0[0]) continue;
             int idx = add_state(t0);
             if (parse_bool(t1)){
-                if (start_idx!=-1 && start_idx!=idx) die("Hay más de un estado inicial.");
+                if (start_idx!=-1 && start_idx!=idx) die("More than one initial state defined.");
                 start_idx = idx;
             }
             if (parse_bool(t2)) states[idx].is_final = true;
         } else if (sec==IN_TRANS){
-            // from,symbol,to   (to: puede ser q1|q2|q3)
+            // from,symbol,to   (to: can be q1|q2|q3)
             char t0[MAX_NAME], t1[MAX_NAME], t2[MAX_NAME], dummy[MAX_NAME];
             csv_split5(line,t0,t1,t2,dummy,dummy);
             if(!t0[0]) continue;
             int q_from = add_state(t0);
-            if (!t1[0]) die("Transición sin símbolo.");
-            if (!t2[0]) die("Transición sin destino(s).");
+            if (!t1[0]) die("Transition missing symbol.");
+            if (!t2[0]) die("Transition missing destination(s).");
             add_edge_multi_to(q_from, t1, t2);
         }
     }
     fclose(fp);
 
-    if (start_idx<0) die("No definiste estado inicial en #states.");
-    if (n_states==0) die("No hay estados.");
-    // En AFND no exigimos δ total ni única.
+    if (start_idx<0) die("No initial state defined in #states.");
+    if (n_states==0) die("No states found.");
+    // NFA: total δ and uniqueness are not required.
 
     write_dot(basename);
     try_graphviz(basename);
     return 0;
 }
-

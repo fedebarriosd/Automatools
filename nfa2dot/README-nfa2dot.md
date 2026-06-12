@@ -1,21 +1,21 @@
-# Herramientas para Autómatas
+# Automatools
 
-## nfa2dot — de CSV a DOT/PNG
+## nfa2dot — from CSV to DOT/PNG
 
-Convierte un AFND descrito en CSV (secciones `#states` y `#transitions`) en un .dot y, si tenés Graphviz, también un .png.
+Converts an NFA described in CSV (with `#states` and `#transitions` sections) into a `.dot` file and, if Graphviz is available, also a `.png`.
 
 ## Build
 ```bash
 gcc -O2 -std=c11 nfa2dot.c -o nfa2dot
-# opcional para PNG:
-sudo pacman -S graphviz   # (o el gestor que uses)
+# optional for PNG:
+sudo pacman -S graphviz   # (or your package manager)
 ```
-## Uso
+## Usage
 ```bash
-./nfa2dot <nfa.csv> [salida]
-./nfa2dot --help   # o -h
+./nfa2dot <nfa.csv> [output]
+./nfa2dot --help   # or -h
 ```
-## Formato CSV mínimo
+## Minimum CSV format
 ```bash
 #states
 state,isStart,isFinal
@@ -27,28 +27,28 @@ from,symbol,to
 q0,a,q0|q1
 q1,eps,q0
 ```
--   La primera línea tras cada sección se ignora como encabezado.
+-   The first line after each section header is ignored.
     
--   Booleanos válidos (case-insensitive): `true`, `1`, `yes`, `y`.
+-   Valid booleans (case-insensitive): `true`, `1`, `yes`, `y`.
     
--   Debe haber exactamente un** estado inicial. Puede haber varios finales.
+-   There must be exactly one initial state. There may be multiple final states.
     
--   `eps` representa una ε-transición y **no** se agrega al alfabeto.
+-   `eps` represents an ε-transition and is **not** added to the alphabet.
     
--   En `to` podés listar múltiples destinos con `|`.
+-   In `to` you can list multiple destinations with `|`.
 ---
-### Notas
+### Notes
 
--   Es un AFND: no exige δ total ni determinismo.
+-   This is an NFA: total δ and determinism are not required.
     
--   Agrupa etiquetas iguales por arista (ej.: `a,b,eps`).
+-   Groups identical labels per edge (e.g.: `a,b,eps`).
     
--   Genera siempre `<salida>.dot` y, si está Graphviz (`dot`), también `<salida>.png`.
+-   Always generates `<output>.dot` and, if Graphviz (`dot`) is available, also `<output>.png`.
     
--   Códigos de salida: `0` ok, `1` error/CSV inválido.
+-   Exit codes: `0` ok, `1` error/invalid CSV.
     
 
-### Ejemplo rápido
+### Quick example
 ```bash
-./nfa2dot contiene_101.csv contiene_101
+./nfa2dot contains_101.csv contains_101
 ```

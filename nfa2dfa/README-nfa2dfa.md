@@ -1,21 +1,21 @@
-# Herramientas para Autómatas
+# Automatools
 
-## nfa2dfa — de AFND (CSV) a AFD (CSV + DOT/SVG)
+## nfa2dfa — from NFA (CSV) to DFA (CSV + DOT/SVG)
 
-Convierte un AFND descrito en CSV con secciones #states y #transitions en su AFD equivalente (construcción por subconjuntos). Exporta la tabla del AFD en CSV y, si tenés Graphviz, también el .dot y el .svg.
+Converts an NFA described in CSV with `#states` and `#transitions` sections into its equivalent DFA (subset construction). Exports the DFA table as CSV and, if Graphviz is available, also the `.dot` and `.svg`.
 
 ## Build
 ```bash
 gcc nfa2dfa.c -o nfa2dfa
-# opcional para render SVG (requiere Graphviz):
-sudo pacman -S graphviz   # (o el gestor que uses)
+# optional for SVG rendering (requires Graphviz):
+sudo pacman -S graphviz   # (or your package manager)
 ```
-## Uso
+## Usage
 ```bash
-./nfa2dfa <afnd.csv> <salida_base>
-./nfa2dfa --help   # o -h
+./nfa2dfa <nfa.csv> <output_base>
+./nfa2dfa --help   # or -h
 ```
-## Formato CSV del AFND
+## NFA CSV format
 ```bash
 #states
 state,isStart,isFinal
@@ -25,7 +25,7 @@ r,no,no
 
 #transitions
 from,symbol,to
-p,0,q|s        # múltiples destinos en una celda: q|s  (también vale 'q|s' o "q s")
+p,0,q|s        # multiple destinations in one cell: q|s  (also valid: 'q|s' or "q s")
 p,1,q
 q,0,r
 q,1,q|r
@@ -34,26 +34,26 @@ r,1,p
 s,0,-
 s,1,p
 ```
-En #states debe haber exactamente un isStart=yes.
+In `#states` there must be exactly one `isStart=yes`.
 
-isFinal admite: yes/true/1/y (case-insensitive).
+`isFinal` accepts: yes/true/1/y (case-insensitive).
 
-En #transitions el campo to puede listar varios destinos con |, ; o espacio.
+In `#transitions` the `to` field can list multiple destinations with `|`, `;`, or space.
 
-- o celda vacía ⇒ sin transición.
+`-` or empty cell ⇒ no transition.
 
-Épsilon: usá epsilon/eps/e/ε/λ en la columna symbol.
-### Notas
-- Límite didáctico: hasta 64 estados en el AFND (bitset de 64 bits).
+Epsilon: use `epsilon/eps/e/ε/λ` in the symbol column.
+### Notes
+- Educational limit: up to 64 states in the NFA (64-bit bitset).
 
-- Los estados del AFD se nombran como conjuntos: {p,q}, {r,s}, ∅.
+- DFA states are named as sets: {p,q}, {r,s}, ∅.
 
-- Parser tolerante a CRLF/BOM/filas incompletas; avisa por stderr.
+- Parser is tolerant of CRLF/BOM/incomplete rows; warns to stderr.
 
-- Códigos de salida: 0 ok, >0 error.
+- Exit codes: 0 ok, >0 error.
 
-### Ejemplo rápido
+### Quick example
 ```bash
-./nfa2dfa ejercicioA.csv dfa_ejA
-# -> dfa_ejA.csv  dfa_ejA.dot  dfa_ejA.svg
+./nfa2dfa exerciseA.csv dfa_exA
+# -> dfa_exA.csv  dfa_exA.dot  dfa_exA.svg
 ```

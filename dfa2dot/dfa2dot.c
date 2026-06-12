@@ -1,5 +1,5 @@
-// Lee un DFA desde un CSV con secciones #states y #transitions,
-// genera un .dot y, si está Graphviz, también un .png
+// Reads a DFA from a CSV with #states and #transitions sections,
+// generates a .dot and, if Graphviz is available, also a .png
 // gcc -O2 dfa2dot.c -o dfa2dot
 
 #include <stdio.h>
@@ -25,10 +25,10 @@ static int   start_idx = -1;
 static char  symbols[MAX_SYMBOLS][MAX_NAME];
 static int   n_symbols = 0;
 
-// delta[i_state][i_symbol] = i_state_dest (>=0)  ; -1 si no definido
+// delta[i_state][i_symbol] = i_state_dest (>=0) ; -1 if undefined
 static int delta[MAX_STATES][MAX_SYMBOLS];
 
-// ---- SINK implícito ----
+// ---- Implicit SINK ----
 static int  sink_idx = -1;
 static const char *SINK_NAME = "sink";
 
@@ -39,24 +39,24 @@ static void die(const char *msg){
 
 static void print_help(const char *prog){
     fprintf(stdout,
-            "dfa2dot — Genera un .dot (y .png si hay Graphviz) a partir de un DFA en CSV\n\n"
-            "USO:\n"
-            "  %s <dfa.csv> [salida]\n"
+            "dfa2dot — Generates a .dot (and .png if Graphviz is available) from a DFA in CSV\n\n"
+            "USAGE:\n"
+            "  %s <dfa.csv> [output]\n"
             "  %s --help | -h\n\n"
-            "CSV (mínimo):\n"
-            "  #states                (la 1ra línea luego es header y se ignora)\n"
+            "CSV (minimum):\n"
+            "  #states                (first line after section header is ignored)\n"
             "  state,isStart,isFinal\n"
             "  q0,yes,no\n"
             "  q1,no,yes\n"
             "  \n"
-            "  #transitions           (la 1ra línea luego es header y se ignora)\n"
+            "  #transitions           (first line after section header is ignored)\n"
             "  from,symbol,to\n"
             "  q0,a,q1\n"
             "  q1,b,q0\n\n"
-            "SINK implícito:\n"
-            "  Podés mandar una transición al “vacío” dejando el 'to' vacío o usando tokens\n"
-            "  como: ∅, -, _, sink, dead, null, phi. El programa crea un estado 'sink'\n"
-            "  con auto-loop para todo el alfabeto y completa δ faltantes hacia sink.\n",
+            "Implicit SINK:\n"
+            "  You can send a transition to a sink by leaving 'to' empty or using tokens\n"
+            "  like: ∅, -, _, sink, dead, null, phi. The program creates a 'sink' state\n"
+            "  with a self-loop for every symbol and completes missing δ transitions to sink.\n",
             prog, prog
     );
 }
@@ -89,7 +89,7 @@ static int find_state(const char *name){
 static int add_state(const char *name){
     int i = find_state(name);
     if (i>=0) return i;
-    if (n_states>=MAX_STATES) die("Demasiados estados.");
+    if (n_states>=MAX_STATES) die("Too many states.");
     strncpy(states[n_states].name, name, MAX_NAME-1);
     states[n_states].name[MAX_NAME-1] = '\0';
     states[n_states].is_final = false;
@@ -104,11 +104,11 @@ static int find_symbol(const char *sym){
 static int add_symbol(const char *sym){
     int i = find_symbol(sym);
     if (i>=0) return i;
-    if (n_symbols>=MAX_SYMBOLS) die("Demasiados símbolos.");
+    if (n_symbols>=MAX_SYMBOLS) die("Too many symbols.");
     strncpy(symbols[n_symbols], sym, MAX_NAME-1);
     symbols[n_symbols][MAX_NAME-1] = '\0';
     for (int q=0;q<MAX_STATES;q++) delta[q][n_symbols] = -1;
-    // si ya existe sink, auto-loop al nuevo símbolo
+    // if sink already exists, add auto-loop for the new symbol
     if (sink_idx!=-1) delta[sink_idx][n_symbols] = sink_idx;
     return n_symbols++;
 }
@@ -128,7 +128,7 @@ static bool is_sink_token(const char *t){
 static void ensure_sink(void){
     if (sink_idx!=-1) return;
     sink_idx = add_state(SINK_NAME);
-    // loops para símbolos existentes
+    // self-loops for existing symbols
     for (int s=0; s<n_symbols; s++) delta[sink_idx][s] = sink_idx;
 }
 
@@ -162,7 +162,7 @@ static void write_dot(const char *basename){
     char path[1024];
     snprintf(path, sizeof(path), "%s.dot", basename);
     FILE *f = fopen(path, "w");
-    if(!f) die("No pude abrir el .dot para escribir.");
+    if(!f) die("Could not open .dot file for writing.");
 
     fprintf(f, "digraph %s {\n", basename);
     fprintf(f, "  rankdir=LR;\n  node [shape=circle];\n");
@@ -176,7 +176,7 @@ static void write_dot(const char *basename){
         fprintf(f, ";\n  node [shape=circle];\n");
     }
 
-    if (start_idx<0) die("Falta estado inicial.");
+    if (start_idx<0) die("Missing initial state.");
     fprintf(f, "  __start [shape=point];\n");
     fprintf(f, "  __start -> \"%s\";\n", states[start_idx].name);
 
@@ -198,7 +198,7 @@ static void write_dot(const char *basename){
 
     fprintf(f, "}\n");
     fclose(f);
-    fprintf(stderr, "Generado %s\n", path);
+    fprintf(stderr, "Generated %s\n", path);
 }
 
 static void try_graphviz(const char *basename){
@@ -206,9 +206,9 @@ static void try_graphviz(const char *basename){
     snprintf(cmd, sizeof(cmd), "dot -Tpng %s.dot -o %s.png", basename, basename);
     int r = system(cmd);
     if (r==0){
-        fprintf(stderr, "Generado %s.png\n", basename);
+        fprintf(stderr, "Generated %s.png\n", basename);
     } else {
-        fprintf(stderr, "No ejecuté Graphviz (dot). ¿Está instalado? Quedó el .dot.\n");
+        fprintf(stderr, "Graphviz (dot) not found or failed. The .dot file was kept.\n");
     }
 }
 
@@ -221,9 +221,9 @@ int main(int argc, char **argv){
     }
 
     if (argc<2){
-        fprintf(stderr, "Uso: %s <dfa.csv> [salida]\n", argv[0]);
-        fprintf(stderr, "Ej:  %s dfa.csv ej1\n", argv[0]);
-        fprintf(stderr, "Ayuda: %s --help\n", argv[0]);
+        fprintf(stderr, "Usage: %s <dfa.csv> [output]\n", argv[0]);
+        fprintf(stderr, "Ex:    %s dfa.csv ex1\n", argv[0]);
+        fprintf(stderr, "Help:  %s --help\n", argv[0]);
         return 1;
     }
     const char *csv = argv[1];
@@ -234,7 +234,7 @@ int main(int argc, char **argv){
             delta[i][j] = -1;
 
     FILE *fp = fopen(csv, "r");
-    if(!fp) die("No pude abrir el CSV.");
+    if(!fp) die("Could not open CSV file.");
 
     enum { NONE, IN_STATES, IN_TRANS } sec = NONE;
     char line[MAX_LINE];
@@ -260,7 +260,7 @@ int main(int argc, char **argv){
             int idx = add_state(t0);
             if (parse_bool(t1)){
                 if (start_idx!=-1 && start_idx!=idx)
-                    die("Hay más de un estado inicial.");
+                    die("More than one initial state defined.");
                 start_idx = idx;
             }
             if (parse_bool(t2)) states[idx].is_final = true;
@@ -282,19 +282,19 @@ int main(int argc, char **argv){
             }
 
             if (delta[q_from][sym]!=-1){
-                fprintf(stderr, "AVISO: sobreescribiendo δ(%s,%s).\n", t0,t1);
+                fprintf(stderr, "WARNING: overwriting δ(%s,%s).\n", t0,t1);
             }
             delta[q_from][sym] = q_to;
         }
     }
     fclose(fp);
 
-    if (start_idx<0) die("No definiste estado inicial en #states.");
-    if (n_states==0) die("No hay estados.");
-    if (n_symbols==0) die("No hay símbolos (transitions vacías).");
+    if (start_idx<0) die("No initial state defined in #states.");
+    if (n_states==0) die("No states found.");
+    if (n_symbols==0) die("No symbols found (empty transitions).");
 
-    // Completar δ: si existe sink, mandamos todo lo faltante a sink (sin avisar).
-    // Si no hay sink, avisamos δ incompleta como antes.
+    // Complete δ: if sink exists, route all missing transitions to sink (no warning).
+    // If no sink, report incomplete δ as before.
     if (sink_idx!=-1){
         for (int q=0;q<n_states;q++)
             for (int s=0;s<n_symbols;s++)
@@ -303,7 +303,7 @@ int main(int argc, char **argv){
         for (int q=0;q<n_states;q++)
             for (int s=0;s<n_symbols;s++)
                 if (delta[q][s]==-1)
-                    fprintf(stderr, "AVISO: δ incompleta en (%s,%s).\n", states[q].name, symbols[s]);
+                    fprintf(stderr, "WARNING: incomplete δ at (%s,%s).\n", states[q].name, symbols[s]);
     }
 
     write_dot(basename);
