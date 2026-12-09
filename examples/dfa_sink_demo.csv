@@ -1,0 +1,13 @@
+# DFA that accepts only the string "ab". Missing transitions go to an implicit sink.
+# Try:  dfa2dot examples/dfa_sink_demo.csv sink_demo
+#states
+state,isStart,isFinal
+q0,yes,no
+q1,no,no
+q2,no,yes
+
+#transitions
+from,symbol,to
+q0,a,q1
+q0,b,-
+q1,b,q2

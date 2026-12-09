@@ -1,331 +1,245 @@
-// nfa2dfa.c — NFA (sectioned CSV, nfa2dot style) -> DFA (CSV + DOT + SVG)
-// Build:  gcc -O2 -o nfa2dfa nfa2dfa.c
-// Run:    ./nfa2dfa <nfa.csv> <output_base>
-//         (Generates: <base>.csv, <base>.dot, <base>.svg)
+// SPDX-License-Identifier: AGPL-3.0-only
+//
+// nfa2dfa - NFA (sectioned CSV) -> DFA by subset construction.
+// Writes the DFA as a sectioned CSV (readable by dfa2dot), a .dot and, if
+// Graphviz is installed, an .svg.
+//
+// Build: make   (or: gcc -O2 -Icommon nfa2dfa/nfa2dfa.c common/automata.c -o nfa2dfa)
 
+#define _POSIX_C_SOURCE 200809L
+
+#include "automata.h"
+
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <ctype.h>
 
-#define MAX_STATES   256
-#define MAX_SYMBOLS  64
-#define MAX_LINE     2048
-#define MAX_NAME     128
+#define NFA_MAX_STATES 64         // an NFA state set is one 64-bit word
+#define DFA_MAX_STATES 100000     // safety net against exponential blowup
+#define TABLE_SIZE     (1u << 18) // hash table slots, > 2 * DFA_MAX_STATES
 
-// ---------- Utils ----------
-static char *trim(char *s){
-    while (isspace((unsigned char)*s)) s++;
-    if (!*s) return s;
-    char *e = s + strlen(s) - 1;
-    while (e > s && isspace((unsigned char)*e)) *e-- = 0;
-    return s;
-}
-static int ieq(const char *a, const char *b){
-    for (; *a && *b; a++, b++) if (tolower((unsigned char)*a)!=tolower((unsigned char)*b)) return 0;
-    return *a==*b;
-}
-static int is_eps(const char *sym){
-    return ieq(sym,"epsilon")||ieq(sym,"eps")||ieq(sym,"e")||strcmp(sym,"ε")==0||strcmp(sym,"λ")==0;
-}
-static int contains_delim(char c){ return c=='|'||c==';'||isspace((unsigned char)c); }
+typedef uint64_t u64;
 
-// Parse destination list "q|s" or "q s" (with or without quotes) and OR into bitset
-static void add_targets_list_bitset(unsigned long long *bitset, const char *to_field, char state_names[][MAX_NAME], int n_states){
-    if (!to_field) return;
-    // strip surrounding quotes if present
-    char buf[MAX_LINE];
-    strncpy(buf, to_field, sizeof(buf)-1); buf[sizeof(buf)-1]=0;
-    char *s = trim(buf);
-    size_t L = strlen(s);
-    if ((L>=2) && ((s[0]=='\'' && s[L-1]=='\'') || (s[0]=='\"' && s[L-1]=='\"'))){
-        s[L-1] = 0; s++;
-    }
-    // tokenize by | ; space
-    while (*s){
-        while (*s && contains_delim(*s)) s++;
-        if (!*s) break;
-        char *e = (char*)s;
-        while (*e && !contains_delim(*e)) e++;
-        char saved = *e; *e = 0;
-        for (int i=0;i<n_states;i++){
-            if (strcmp(state_names[i], s)==0){
-                *bitset |= (1ULL<<i);
-                break;
-            }
-        }
-        *e = saved;
-        s = e;
-    }
-}
-// ---------- Graphviz ----------
-static int render_with_dot(const char *dot_path, const char *fmt, const char *out_path){
-    char cmd[2048];
-    snprintf(cmd,sizeof(cmd),"dot -T%s \"%s\" -o \"%s\"",fmt,dot_path,out_path);
-    int rc = system(cmd);
-    if (rc!=0) fprintf(stderr,"[warn] Graphviz failed to render %s (rc=%d). Is 'dot' installed?\n", out_path, rc);
-    return rc;
+static void print_help(const char *prog){
+    printf(
+        "nfa2dfa - NFA (sectioned CSV) -> DFA (CSV + DOT + SVG)\n"
+        "\n"
+        "USAGE:\n"
+        "  %s <nfa.csv> <output_base>\n"
+        "  %s --help | -h\n"
+        "\n"
+        "Ex.: %s exerciseA.csv dfa_exA   # generates dfa_exA.csv / .dot / .svg\n"
+        "\n"
+        "INPUT FORMAT:\n"
+        "  #states\n"
+        "  state,isStart,isFinal\n"
+        "  q0,yes,no\n"
+        "  q1,no,yes\n"
+        "\n"
+        "  #transitions\n"
+        "  from,symbol,to\n"
+        "  q0,a,q0|q1\n"
+        "  q0,eps,q1\n"
+        "  q1,a,-\n"
+        "\n"
+        "  Several destinations: q0|q1, q0;q1 or 'q0 q1'. '-' or an empty cell: none.\n"
+        "  Epsilon is written eps, epsilon, ε or λ.\n"
+        "  Whole lines starting with '#' (other than the section names) are comments.\n"
+        "\n"
+        "OUTPUT:\n"
+        "  <base>.csv  the DFA in the same format (dfa2dot can read it)\n"
+        "  <base>.dot  Graphviz source\n"
+        "  <base>.svg  rendered graph (only if Graphviz is installed)\n"
+        "  DFA states are named after the NFA state sets: {q0,q1}, and ∅ for the\n"
+        "  empty set.\n"
+        "\n"
+        "LIMITS:\n"
+        "  At most %d NFA states and %d DFA states.\n"
+        "  Exit codes: 0 ok, 1 usage error, invalid input or limit exceeded.\n",
+        prog, prog, prog, NFA_MAX_STATES, DFA_MAX_STATES);
 }
 
-// ---------- Data structures ----------
-typedef struct {
-    int n_states;
-    char state_names[MAX_STATES][MAX_NAME];
-    int is_start[MAX_STATES];
-    int is_final[MAX_STATES];
+// ---------- bit helpers ----------
 
-    int n_symbols;
-    char symbols[MAX_SYMBOLS][MAX_NAME]; // excludes epsilon
-
-    // NFA transitions: by symbol (no ε)
-    unsigned long long trans[MAX_STATES][MAX_SYMBOLS];
-    // ε-transitions
-    unsigned long long eps[MAX_STATES];
-
-    int start_index;                   // unique start (validated)
-    unsigned long long finals_bitset;  // final states as bitset
-} NFA;
-
-typedef struct {
-    int n_states;
-    unsigned long long nfa_sets[MAX_STATES*8];
-    char names[MAX_STATES*8][1024];
-    int is_final[MAX_STATES*8];
-
-    int n_symbols;
-    char symbols[MAX_SYMBOLS][MAX_NAME];
-    int start_index;
-    int trans[MAX_STATES*8][MAX_SYMBOLS];
-} DFA;
-
-// ---------- Bitset helpers ----------
-static int bit_first(unsigned long long x){ return x? __builtin_ctzll(x): -1; }
-
-// ---------- Parse #states/#transitions sections ----------
-static int idx_of_state(const NFA *A, const char *name){
-    for (int i=0;i<A->n_states;i++) if (strcmp(A->state_names[i],name)==0) return i;
-    return -1;
-}
-static int idx_of_symbol(NFA *A, const char *sym){
-    if (is_eps(sym)) return -2;
-    for (int i=0;i<A->n_symbols;i++) if (strcmp(A->symbols[i],sym)==0) return i;
-    if (A->n_symbols>=MAX_SYMBOLS){ fprintf(stderr,"[err] Too many symbols.\n"); return -1; }
-    strncpy(A->symbols[A->n_symbols], sym, MAX_NAME-1);
-    A->symbols[A->n_symbols][MAX_NAME-1]=0;
-    return A->n_symbols++;
+static int lowest_bit(u64 x){
+#if defined(__GNUC__)
+    return __builtin_ctzll(x);
+#else
+    int i = 0;
+    while (!(x & 1)) { x >>= 1; i++; }
+    return i;
+#endif
 }
 
-static int parse_csv_sectioned(const char *path, NFA *A){
-    memset(A,0,sizeof(*A));
-    FILE *f=fopen(path,"r");
-    if(!f){ perror("open"); return -1; }
-    char line[MAX_LINE];
-    enum {NONE,STATES,TRANS} sec = NONE;
-
-    // ----- PASS 1: #states (map indices, start/final) -----
-    while (fgets(line,sizeof(line),f)){
-        char *L=trim(line); if(!*L) continue;
-        if (L[0]=='#'){
-            if (ieq(L,"#states")) sec=STATES;
-            else if (ieq(L,"#transitions")) { sec=TRANS; break; }
-            continue;
-        }
-        if (sec==STATES){
-            // optional header
-            if (strstr(L,"state") && strstr(L,",")) continue;
-            // state,isStart,isFinal
-            char *p=L, *c1=strchr(p,','); if(!c1){ fprintf(stderr,"[warn] #states row missing commas: %s\n",L); continue; }
-            *c1=0; char *name=trim(p); p=c1+1;
-            char *c2=strchr(p,','); if(!c2){ fprintf(stderr,"[warn] #states incomplete row: %s\n",L); continue; }
-            *c2=0; char *start=trim(p); char *final=trim(c2+1);
-
-            if (A->n_states>=64){ fprintf(stderr,"[err] Max 64 states.\n"); fclose(f); return -1; }
-            strncpy(A->state_names[A->n_states], name, MAX_NAME-1);
-            A->is_start[A->n_states] = (ieq(start,"yes")||ieq(start,"true")||!strcasecmp(start,"1")||ieq(start,"y"));
-            A->is_final[A->n_states] = (ieq(final,"yes")||ieq(final,"true")||!strcasecmp(final,"1")||ieq(final,"y"));
-            A->n_states++;
-        }
-    }
-
-    // validate unique start + finals
-    int starts=0;
-    for (int i=0;i<A->n_states;i++){
-        if (A->is_start[i]){ A->start_index=i; starts++; }
-        if (A->is_final[i]) A->finals_bitset |= (1ULL<<i);
-    }
-    if (starts!=1){ fprintf(stderr,"[err] There must be exactly one initial state in #states.\n"); fclose(f); return -1; }
-
-    // ----- PASS 2: #transitions (reread file) -----
-    fseek(f,0,SEEK_SET); sec=NONE;
-    while (fgets(line,sizeof(line),f)){
-        char *L=trim(line); if(!*L) continue;
-        if (L[0]=='#'){ sec = ieq(L,"#transitions")?TRANS:(ieq(L,"#states")?STATES:NONE); continue; }
-        if (sec!=TRANS) continue;
-        if (strstr(L,"from") && strstr(L,"symbol") && strstr(L,"to")) continue; // header
-
-        // from,symbol,to   (to can be a list: q|s / 'q|s' / "q s")
-        char *p=L, *c1=strchr(p,','); if(!c1){ fprintf(stderr,"[warn] #transitions row missing commas: %s\n",L); continue; }
-        *c1=0; char *from=trim(p); p=c1+1;
-        char *c2=strchr(p,','); if(!c2){ fprintf(stderr,"[warn] #transitions incomplete row: %s\n",L); continue; }
-        *c2=0; char *sym = trim(p); char *to = trim(c2+1);
-
-        int i_from = -1;
-        for (int i=0;i<A->n_states;i++) if (!strcmp(A->state_names[i],from)) { i_from=i; break; }
-        if (i_from<0){ fprintf(stderr,"[warn] Unknown state: %s\n", from); continue; }
-
-        if (is_eps(sym)){
-            add_targets_list_bitset(&A->eps[i_from], to, A->state_names, A->n_states);
-        } else {
-            // lazy symbol registration (no duplicates)
-            int sidx=-1;
-            for (int s=0;s<A->n_symbols;s++) if (!strcmp(A->symbols[s],sym)) { sidx=s; break; }
-            if (sidx<0){
-                if (A->n_symbols>=MAX_SYMBOLS){ fprintf(stderr,"[err] Too many symbols.\n"); fclose(f); return -1; }
-                strncpy(A->symbols[A->n_symbols], sym, MAX_NAME-1);
-                A->symbols[A->n_symbols][MAX_NAME-1]=0;
-                sidx = A->n_symbols++;
-            }
-            add_targets_list_bitset(&A->trans[i_from][sidx], to, A->state_names, A->n_states);
-        }
-    }
-    fclose(f);
-    return 0;
-}
-
-
-// ---------- ε-closure and move ----------
-static unsigned long long eps_closure(const NFA *A, unsigned long long S){
-    unsigned long long closure=S, stack=S;
+static u64 eps_closure(const u64 *eps, u64 S){
+    u64 closure = S, stack = S;
     while (stack){
-        int i=bit_first(stack); stack &= ~(1ULL<<i);
-        unsigned long long nxt = A->eps[i] & ~closure;
-        closure |= nxt; stack |= nxt;
+        int i = lowest_bit(stack);
+        stack &= stack - 1;
+        u64 nxt = eps[i] & ~closure;
+        closure |= nxt;
+        stack   |= nxt;
     }
     return closure;
 }
-static unsigned long long move_on(const NFA *A, unsigned long long S, int sym){
-    unsigned long long out=0, tmp=S;
-    while (tmp){
-        int i=bit_first(tmp); tmp &= ~(1ULL<<i);
-        out |= A->trans[i][sym];
+
+static u64 move_on(const u64 *trans, int m, u64 S, int s){
+    u64 out = 0;
+    while (S){
+        int i = lowest_bit(S);
+        S &= S - 1;
+        out |= trans[(size_t)i * (size_t)m + (size_t)s];
     }
     return out;
 }
 
-// ---------- Subset construction ----------
-static void set_name(const NFA *A, unsigned long long set, char *out, size_t n){
-    if (!set){ snprintf(out,n,"∅"); return; }
-    out[0]=0; strcat(out,"{"); int first=1;
-    for (int i=0;i<A->n_states;i++) if (set&(1ULL<<i)){
-        if (!first) strcat(out,",");
-        strcat(out,A->state_names[i]); first=0;
+// ---------- set -> DFA state name ----------
+
+static char *set_name(const Automaton *N, u64 set){
+    if (!set) return at_xstrdup("∅");
+    size_t len = 3;  // "{" "}" NUL
+    for (int i = 0; i < N->n_states; i++)
+        if (set & (1ULL << i)) len += strlen(N->states[i].name) + 1;
+    char *out = at_xrealloc(NULL, len);
+    char *p = out;
+    *p++ = '{';
+    bool first = true;
+    for (int i = 0; i < N->n_states; i++){
+        if (!(set & (1ULL << i))) continue;
+        if (!first) *p++ = ',';
+        size_t l = strlen(N->states[i].name);
+        memcpy(p, N->states[i].name, l);
+        p += l;
+        first = false;
     }
-    strcat(out,"}");
+    *p++ = '}';
+    *p = '\0';
+    return out;
 }
-static int find_set(const DFA *D, unsigned long long S){
-    for (int i=0;i<D->n_states;i++) if (D->nfa_sets[i]==S) return i; return -1;
+
+// ---------- subset -> index hash table (open addressing) ----------
+
+static size_t hash64(u64 x){
+    x ^= x >> 30; x *= 0xbf58476d1ce4e5b9ULL;
+    x ^= x >> 27; x *= 0x94d049bb133111ebULL;
+    x ^= x >> 31;
+    return (size_t)x;
 }
-static void subset_construction(const NFA *A, DFA *D){
-    memset(D,0,sizeof(*D));
-    D->n_symbols = A->n_symbols;
-    for (int s=0;s<D->n_symbols;s++) strncpy(D->symbols[s],A->symbols[s],MAX_NAME-1);
 
-    unsigned long long start = eps_closure(A, 1ULL<<A->start_index);
-    D->nfa_sets[0]=start; set_name(A,start,D->names[0],sizeof(D->names[0]));
-    D->is_final[0] = (start & A->finals_bitset)!=0;
-    D->start_index=0; D->n_states=1;
+typedef struct {
+    u64 *sets;     // sets[i] = NFA state set of DFA state i
+    int *trans;    // trans[i*m + s] = DFA state reached from i on symbol s
+    int  n, cap;
+    int *table;    // slot = DFA index + 1, 0 = empty
+} Subsets;
 
-    for (int i=0;i<D->n_states;i++){
-        for (int s=0;s<D->n_symbols;s++){
-            unsigned long long U = eps_closure(A, move_on(A, D->nfa_sets[i], s));
-            int j = find_set(D,U);
-            if (j<0){ j=D->n_states++; D->nfa_sets[j]=U; set_name(A,U,D->names[j],sizeof(D->names[j])); D->is_final[j]=(U & A->finals_bitset)!=0; }
-            D->trans[i][s]=j;
-        }
+static int subsets_find_or_add(Subsets *D, int m, u64 set, bool *added){
+    size_t h = hash64(set) & (TABLE_SIZE - 1);
+    while (D->table[h]){
+        if (D->sets[D->table[h] - 1] == set){ *added = false; return D->table[h] - 1; }
+        h = (h + 1) & (TABLE_SIZE - 1);
     }
-}
-
-// ---------- Writers ----------
-static int write_dfa_csv(const char *path, const DFA *D){
-    FILE *f=fopen(path,"w"); if(!f){ perror("open out csv"); return -1; }
-    fprintf(f,"state");
-    for (int s=0;s<D->n_symbols;s++) fprintf(f,",%s",D->symbols[s]);
-    fprintf(f,"\n");
-    for (int i=0;i<D->n_states;i++){
-        fprintf(f,"%s",D->names[i]);
-        for (int s=0;s<D->n_symbols;s++){
-            int j=D->trans[i][s];
-            fprintf(f,",%s",D->names[j]);
-        }
-        fprintf(f,"\n");
+    if (D->n >= DFA_MAX_STATES) return -1;
+    if (D->n == D->cap){
+        D->cap = D->cap ? D->cap * 2 : 64;
+        D->sets  = at_xrealloc(D->sets,  (size_t)D->cap * sizeof *D->sets);
+        D->trans = at_xrealloc(D->trans, (size_t)D->cap * (size_t)(m ? m : 1) * sizeof *D->trans);
     }
-    fclose(f); return 0;
-}
-static int write_dfa_dot(const char *path, const DFA *D){
-    FILE *f=fopen(path,"w"); if(!f){ perror("open out dot"); return -1; }
-    fprintf(f,"digraph DFA {\n  rankdir=LR;\n  node [shape=circle];\n  _start [shape=point];\n");
-    fprintf(f,"  _start -> \"%s\";\n", D->names[D->start_index]);
-    for (int i=0;i<D->n_states;i++)
-        fprintf(f,"  \"%s\" [shape=%s];\n", D->is_final[i]?D->names[i]:D->names[i], D->is_final[i]?"doublecircle":"circle");
-    for (int i=0;i<D->n_states;i++)
-        for (int s=0;s<D->n_symbols;s++)
-            fprintf(f,"  \"%s\" -> \"%s\" [label=\"%s\"];\n", D->names[i], D->names[D->trans[i][s]], D->symbols[s]);
-    fprintf(f,"}\n"); fclose(f); return 0;
+    D->sets[D->n] = set;
+    D->table[h]   = D->n + 1;
+    *added = true;
+    return D->n++;
 }
 
-// ---------- Help ----------
-static void print_help(const char *prog){
-    fprintf(stderr,
-            "nfa2dfa — NFA (sectioned CSV) -> DFA (CSV + DOT + SVG)\n\n"
-            "USAGE:\n"
-            "  %s <nfa.csv> <output_base>\n"
-            "Ex.: %s exerciseA.csv dfa_exA  # generates dfa_exA.csv/.dot/.svg\n\n"
-            "Input format:\n"
-            "  #states\n"
-            "  state,isStart,isFinal\n"
-            "  q0,yes,no\n"
-            "  q1,no,yes\n"
-            "  ...\n"
-            "\n"
-            "  #transitions\n"
-            "  from,symbol,to\n"
-            "  q0,a,q1\n"
-            "  q0,epsilon,q0   # optional, accepts epsilon/eps/e/ε/λ\n"
-            "  ...\n",
-            prog, prog);
-}
-
-// ---------- Main ----------
 int main(int argc, char **argv){
-    if (argc>=2 && (!strcmp(argv[1],"--help") || !strcmp(argv[1],"-h"))){
-        print_help(argv[0]); return 0;
+    for (int i = 1; i < argc; i++){
+        if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")){
+            print_help(argv[0]);
+            return 0;
+        }
     }
-    if (argc<3){
-        fprintf(stderr,"Error: missing arguments. Usage: %s <nfa.csv> <output_base>\n", argv[0]);
-        fprintf(stderr,"Hint: %s --help\n", argv[0]);
+    if (argc != 3){
+        fprintf(stderr, "Error: expected 2 arguments. Usage: %s <nfa.csv> <output_base>\n", argv[0]);
+        fprintf(stderr, "Hint: %s --help\n", argv[0]);
+        return 1;
+    }
+    const char *in_csv   = argv[1];
+    const char *out_base = argv[2];
+
+    Automaton N;
+    if (at_parse(in_csv, AT_NFA, &N) != 0) return 1;
+    if (N.n_states > NFA_MAX_STATES){
+        fprintf(stderr, "%s: error: nfa2dfa supports at most %d NFA states (found %d)\n",
+                in_csv, NFA_MAX_STATES, N.n_states);
+        at_free(&N);
         return 1;
     }
 
-    const char *in_csv = argv[1];
-    const char *out_base = argv[2];
-
-    NFA A;
-    if (parse_csv_sectioned(in_csv, &A)!=0) return 2;
-
-    static DFA D; // static to avoid stack overflow
-    subset_construction(&A, &D);
-
-    // Output paths
-    char csv_path[1024], dot_path[1024], svg_path[1024];
-    snprintf(csv_path,sizeof(csv_path),"%s.csv",out_base);
-    snprintf(dot_path,sizeof(dot_path),"%s.dot",out_base);
-    snprintf(svg_path,sizeof(svg_path),"%s.svg",out_base);
-
-    if (write_dfa_csv(csv_path,&D)!=0) return 3;
-    if (write_dfa_dot(dot_path,&D)==0){
-        render_with_dot(dot_path,"svg",svg_path);
+    // NFA as bitsets
+    int n = N.n_states, m = N.n_symbols;
+    u64 *eps   = calloc((size_t)n, sizeof *eps);
+    u64 *trans = calloc((size_t)n * (size_t)(m ? m : 1), sizeof *trans);
+    if (!eps || !trans){ fprintf(stderr, "error: out of memory\n"); return 1; }
+    u64 finals = 0;
+    for (int i = 0; i < n; i++) if (N.states[i].is_final) finals |= 1ULL << i;
+    for (int i = 0; i < N.n_edges; i++){
+        const AtEdge *e = &N.edges[i];
+        u64 bit = 1ULL << e->to;
+        if (e->sym == AT_EPS) eps[e->from] |= bit;
+        else trans[(size_t)e->from * (size_t)m + (size_t)e->sym] |= bit;
     }
 
-    fprintf(stderr,"OK: %s, %s, %s generated.\n", csv_path, dot_path, svg_path);
-    return 0;
+    // Subset construction
+    Subsets D = {0};
+    D.table = calloc(TABLE_SIZE, sizeof *D.table);
+    if (!D.table){ fprintf(stderr, "error: out of memory\n"); return 1; }
+    bool added;
+    subsets_find_or_add(&D, m, eps_closure(eps, 1ULL << N.start), &added);
+    for (int i = 0; i < D.n; i++){
+        for (int s = 0; s < m; s++){
+            u64 U = eps_closure(eps, move_on(trans, m, D.sets[i], s));
+            int j = subsets_find_or_add(&D, m, U, &added);
+            if (j < 0){
+                fprintf(stderr, "%s: error: the DFA would exceed %d states\n", in_csv, DFA_MAX_STATES);
+                return 1;
+            }
+            D.trans[(size_t)i * (size_t)m + (size_t)s] = j;
+        }
+    }
+
+    // Build the DFA as an Automaton so the shared writers can be used
+    Automaton R;
+    at_init(&R);
+    for (int s = 0; s < m; s++) at_add_symbol(&R, N.symbols[s]);
+    for (int i = 0; i < D.n; i++){
+        char *name = set_name(&N, D.sets[i]);
+        at_add_state(&R, name, i == 0, (D.sets[i] & finals) != 0);
+        free(name);
+    }
+    R.start = 0;
+    for (int i = 0; i < D.n; i++)
+        for (int s = 0; s < m; s++)
+            at_add_edge(&R, i, s, D.trans[(size_t)i * (size_t)m + (size_t)s], 0);
+
+    char *csv_path = at_with_ext(out_base, ".csv");
+    char *dot_path = at_with_ext(out_base, ".dot");
+    char *svg_path = at_with_ext(out_base, ".svg");
+
+    int rc = 0;
+    if (at_write_csv(csv_path, &R) != 0 || at_write_dot(dot_path, out_base, &R) != 0){
+        rc = 1;
+    } else {
+        fprintf(stderr, "Generated %s\n", csv_path);
+        fprintf(stderr, "Generated %s\n", dot_path);
+        if (at_render("svg", dot_path, svg_path) == 0)
+            fprintf(stderr, "Generated %s\n", svg_path);
+    }
+
+    free(csv_path); free(dot_path); free(svg_path);
+    free(D.sets); free(D.trans); free(D.table);
+    free(eps); free(trans);
+    at_free(&R);
+    at_free(&N);
+    return rc;
 }

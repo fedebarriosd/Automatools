@@ -1,0 +1,16 @@
+# NFA over {0,1}: strings that contain 101. Try:  nfa2dot examples/contains_101.csv contains_101
+#states
+state,isStart,isFinal
+q0,yes,no
+q1,no,no
+q2,no,no
+q3,no,yes
+
+#transitions
+from,symbol,to
+q0,0,q0
+q0,1,q0|q1
+q1,0,q2
+q2,1,q3
+q3,0,q3
+q3,1,q3

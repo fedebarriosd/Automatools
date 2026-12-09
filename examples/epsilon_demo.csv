@@ -1,0 +1,13 @@
+# NFA with epsilon transitions: a*b*. Try:  nfa2dfa examples/epsilon_demo.csv dfa_eps
+#states
+state,isStart,isFinal
+q0,yes,no
+q1,no,no
+q2,no,yes
+
+#transitions
+from,symbol,to
+q0,a,q0
+q0,eps,q1
+q1,b,q1
+q1,eps,q2

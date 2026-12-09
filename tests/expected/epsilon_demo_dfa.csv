@@ -1,0 +1,14 @@
+#states
+state,isStart,isFinal
+"{q0,q1,q2}",yes,yes
+"{q1,q2}",no,yes
+∅,no,no
+
+#transitions
+from,symbol,to
+"{q0,q1,q2}",a,"{q0,q1,q2}"
+"{q0,q1,q2}",b,"{q1,q2}"
+"{q1,q2}",a,∅
+"{q1,q2}",b,"{q1,q2}"
+∅,a,∅
+∅,b,∅
