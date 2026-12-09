@@ -170,8 +170,8 @@ t_spreadsheet_style_csv() {          # "#states,," markers, rows of empty cells,
     printf '# a comment\n#states,,\nstate,isStart,isFinal,\nq0,yes,no,\n,,,\nq1,no,yes,\n\n#transitions,,\nfrom,symbol,to,\nq0,a,q1,\n,,,\n' > in.csv
     "$BIN/nfa2dot" in.csv out 2>err.txt || return 1
     grep -q '"q0" -> "q1" \[label="a"\]' out.dot || return 1
-    local noise; noise=$(grep -v '^Generated' err.txt)
-    [ -z "$noise" ] || { echo "$noise"; return 1; }                      # no warnings at all
+    local noise; noise=$(grep -v -e '^Generated' -e 'Graphviz' err.txt)
+    [ -z "$noise" ] || { echo "$noise"; return 1; }                      # no warnings at all (a missing Graphviz is not one)
 }
 
 t_unknown_state_is_an_error() {       # typos used to be dropped silently (or become phantom states)
